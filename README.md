@@ -140,6 +140,12 @@ Pour flasher sur une clé USB :
 sudo dd if=borne-multiservices-v1.0.iso of=/dev/sdX bs=4M status=progress
 ```
 
+## Téléchargement de l'iso
+
+[Archive](https://archive.net)
+
+Hash : 5881b9dbcba2911f78d11711c3ca15ec6adea7fc468ae465949ce028742f1db6
+
 ## Identifiants et fichiers de configuration sur la borne
 
 | Élément | Emplacement | Valeur par défaut |
