@@ -31,11 +31,12 @@
 # ║                    virt-manager puisse lancer une VM stockée sur un disque    ║
 # ║                    externe (clé USB / disque externe monté en cours de        ║
 # ║                    session).                                                 ║
-# ║    - e-Broyeur   : AUCUNE règle udev ne force la valeur de                    ║
-# ║                    /sys/block/*/queue/rotational. C'est volontaire : la       ║
-# ║                    détection mécanique/SSD de e-Broyeur (is_ssd() dans        ║
-# ║                    disk_erase.py) lit cet attribut directement et doit        ║
-# ║                    rester fiable pour choisir le bon algorithme d'effacement. ║
+# ║    - e-Broyeur   : règle udev usb-flash.rules : force rotational=0            ║
+# ║                    UNIQUEMENT pour les supports USB amovibles                 ║
+# ║                    (removable=1, ex. clés USB) → vus comme SSD/flash.         ║
+# ║                    Disques internes et disques USB non amovibles :            ║
+# ║                    valeur du noyau conservée (lue par is_ssd() dans           ║
+# ║                    disk_erase.py pour choisir l'algorithme d'effacement).     ║
 # ║    - Bastion-Antiviral : hooks ClamAV / YARA / Avast alignés sur forgeIso64.sh ║
 # ║                    (Sanesecurity en HTTPS, InterServer, URLhaus avec clé       ║
 # ║                    abuse.ch, chkrootkit installé mais jamais lancé auto).      ║
@@ -1325,10 +1326,10 @@ ln -sf /usr/lib/systemd/system/libvirtd.service \
 ln -sf /etc/systemd/system/vp-libvirt-setup.service \
     /etc/systemd/system/multi-user.target.wants/vp-libvirt-setup.service
 
-# ── IMPORTANT : aucune règle udev ne touche /sys/block/*/queue/rotational ───
-# ici. e-Broyeur en dépend directement (is_ssd()) pour choisir le bon
-# algorithme d'effacement (mécanique vs SSD) : la forcer casserait cette
-# détection pour les vrais disques durs mécaniques branchés en USB.
+# ── NOTE : la détection SSD/HDD des supports USB amovibles est gérée par la
+# règle udev /etc/udev/rules.d/usb-flash.rules (voir includes.chroot dans le
+# script principal). Elle ne force rotational=0 que pour removable=1 (clés USB).
+# e-Broyeur (is_ssd()) lit cet attribut pour choisir l'algorithme d'effacement.
 
 echo ">>> [Hook VirtuPack] OK ✅"
 HOOK
@@ -1505,6 +1506,16 @@ polkit.addRule(function(action, subject) {
 });
 EOF
 ok "Autologin LightDM + règle polkit → includes.chroot"
+
+# ── udev USB ──────────────────────────────────────────────────────────────────
+mkdir -p config/includes.chroot/etc/udev/rules.d/
+cat << 'EOF' > config/includes.chroot/etc/udev/rules.d/usb-flash.rules
+ATTR{queue/rotational}=="0", GOTO="skip"
+ATTRS{queue_type}!="none", GOTO="skip"
+ATTR{removable}=="1", SUBSYSTEM=="block", SUBSYSTEMS=="usb", ACTION=="add", ATTR{queue/rotational}="0"
+LABEL="skip"
+EOF
+ok "Règle udev USB (détection SSD/flash des supports amovibles) → includes.chroot"
 
 # =============================================================================
 # Copie du code des 4 applications + du menu de sélection
