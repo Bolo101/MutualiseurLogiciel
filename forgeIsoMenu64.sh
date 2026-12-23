@@ -165,6 +165,9 @@ lb config \
     --bootappend-live "${BOOT_PARAMS}" \
     --bootloaders "syslinux,grub-efi" \
     --binary-images iso-hybrid \
+    --archive-areas "main contrib non-free non-free-firmware" \
+    --security true \
+    --updates true \
     --apt-options "--yes"
 # NOTE : --no-install-recommends a été retiré (comme dans forgeIso64.sh). Il coupait
 # des paquets « recommends » de xorg/openbox/lightdm nécessaires à une session
@@ -175,13 +178,10 @@ ok "live-build configuré"
 
 # ── Dépôts Debian ─────────────────────────────────────────────────────────────
 mkdir -p config/archives
-cat > config/archives/debian.list.chroot << 'EOF'
-deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
-deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
-deb http://security.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
-deb-src http://security.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
-EOF
-ok "Dépôts Debian configurés (Avast est géré par le hook 0250, pas ici)"
+# Les dépôts sont définis par « lb config » ci-dessus, pour la construction ET
+# pour l'image finale. On retire l'ancien fichier d'un build précédent (doublons).
+rm -f config/archives/debian.list.chroot
+ok "Dépôts Debian : sécurité, mises à jour et non-free-firmware"
 
 # ── Liste des paquets (union des besoins des 4 applications) ────────────────
 step "Définition des paquets (union shadowClone + e-Broyeur + VirtuPack + Bastion-Antiviral)..."
