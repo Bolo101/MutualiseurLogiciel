@@ -29,7 +29,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from admin_interface import open_admin_panel
+from admin_interface import ensure_password_changed, open_admin_panel
 
 LOG_DIR = "/var/log/kiosk-menu"
 LOG_FILE = os.path.join(LOG_DIR, "menu.log")
@@ -358,6 +358,8 @@ class KioskMenu:
         self._clock_var = tk.StringVar()
         self.build_ui()
         self._tick_clock()
+        # Premier démarrage : le mot de passe d'usine doit être remplacé
+        self.root.after(500, lambda: ensure_password_changed(self.root))
 
     # ── Construction de l'interface ──────────────────────────────────────
     def build_ui(self) -> None:
