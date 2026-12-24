@@ -831,6 +831,8 @@ EndSection
 XORGCONF
 
 mkdir -p /etc/systemd/logind.conf.d
+mkdir -p /etc/systemd/sleep.conf.d
+printf '[Sleep]\nAllowSuspend=no\nAllowHibernation=no\nAllowSuspendThenHibernate=no\nAllowHybridSleep=no\n' > /etc/systemd/sleep.conf.d/no-sleep.conf
 cat > /etc/systemd/logind.conf.d/no-suspend.conf << 'EOF'
 [Login]
 HandleSuspendKey=ignore
