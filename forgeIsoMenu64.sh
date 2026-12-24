@@ -90,6 +90,9 @@ ISO_NAME="$(pwd)/borne-multiservices-v1.1.iso"
 # Paramètres de boot communs (réutilisés dans syslinux + GRUB)
 BOOT_PARAMS="boot=live components quiet splash hostname=borne-multiservices username=kiosk locales=fr_FR.UTF-8 keyboard-layouts=fr noeject nopersistent"
 
+# Mot de passe GRUB aléatoire, haché puis oublié : le menu n'est pas modifiable
+GRUB_PWHASH="$(python3 -c 'import hashlib,os; s=os.urandom(64); h=hashlib.pbkdf2_hmac("sha512", os.urandom(48).hex().encode(), s, 10000); print("grub.pbkdf2.sha512.10000."+s.hex().upper()+"."+h.hex().upper())')"
+
 # ── Couleurs ──────────────────────────────────────────────────────────────────
 GREEN="\e[32m"; YELLOW="\e[33m"; RED="\e[31m"; RESET="\e[0m"
 ok()   { echo -e "${GREEN}✅  $*${RESET}"; }
@@ -741,6 +744,16 @@ chown kiosk:kiosk /etc/kiosk-auth
 chmod 700 /etc/kiosk-auth
 mkdir -p /var/log/kiosk-menu
 chown kiosk:kiosk /var/log/kiosk-menu
+# Compte dédié à la visionneuse de rapports de l'antivirus (VIEWER_USER) :
+# sans lui, Evince tournerait sous « kiosk », qui a sudo sans mot de passe
+id scanner &>/dev/null || useradd --system --create-home --shell /usr/sbin/nologin scanner
+
+# Comme sur l'ISO de l'antivirus : pas de démon au démarrage, pas de SysRq
+systemctl disable clamav-daemon clamav-freshclam 2>/dev/null || true
+systemctl mask ctrl-alt-del.target
+mkdir -p /etc/sysctl.d
+echo "kernel.sysrq = 0" > /etc/sysctl.d/99-kiosk.conf
+
 mkdir -p /mnt/avscan_usb && chmod 777 /mnt/avscan_usb
 mkdir -p /etc/virusscanner && chmod 700 /etc/virusscanner
 mkdir -p /var/lib/yara-rules/signature-base /var/lib/yara-rules/custom
@@ -865,6 +878,7 @@ LOG_FILE="$LOG_DIR/session.log"
 # Toute la session (WM + menu) sous un vrai bus D-Bus de session.
 exec dbus-run-session -- bash -c '
     openbox --replace >/tmp/openbox-kiosk.log 2>&1 &
+    xhost +si:localuser:scanner >/dev/null 2>&1 || true
     OB_PID=$!
     sleep 1
     xsetroot -solid black 2>/dev/null || true
@@ -919,6 +933,7 @@ LOG_FILE="$LOG_DIR/session.log"
 # Toute la session (WM + menu) sous un vrai bus D-Bus de session.
 exec dbus-run-session -- bash -c '
     xfwm4 --compositor=off >/tmp/xfwm4-kiosk.log 2>&1 &
+    xhost +si:localuser:scanner >/dev/null 2>&1 || true
     OB_PID=$!
     sleep 1
     xsetroot -solid black 2>/dev/null || true
@@ -1127,6 +1142,17 @@ GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
 GRUB_CMDLINE_LINUX=""
 GRUBCFG
 
+cat > "$TARGET_MNT/etc/grub.d/01_password" << GPW
+#!/bin/sh
+cat << 'PWEOF'
+set superusers="maintenance"
+password_pbkdf2 maintenance $(cat "$TARGET_MNT/etc/kiosk-grub.pwhash")
+PWEOF
+GPW
+chmod 755 "$TARGET_MNT/etc/grub.d/01_password"
+# Démarrage normal sans mot de passe
+sed -i 's/^CLASS="/CLASS="--unrestricted /' "$TARGET_MNT/etc/grub.d/10_linux"
+
 whiptail --title "$TITLE" --infobox "Installation du chargeur d'amorçage GRUB..." 5 58
 mount --bind /dev  "$TARGET_MNT/dev"
 mount --bind /proc "$TARGET_MNT/proc"
@@ -1278,44 +1304,6 @@ find /var/lib/clamav \( -name "*.ndb" -o -name "*.hdb" -o -name "*.hsb" \
     -o -name "*.cdb" -o -name "*.fp" \) 2>/dev/null \
     | xargs chmod 644 2>/dev/null || true
 
-if command -v clamscan &>/dev/null; then
-    _CVAL_TMP="$(mktemp /tmp/clamval_XXXXXX)"
-    if ! clamscan --no-summary --database=/var/lib/clamav "$_CVAL_TMP" &>/dev/null; then
-        echo ">>> [Hook Perms] ⚠ Base invalide — isolation en cours…"
-        CULPRITS_P=0
-        while ! clamscan --no-summary --database=/var/lib/clamav "$_CVAL_TMP" &>/dev/null; do
-            QDIR="$(mktemp -d /tmp/clamav_perms_quar_XXXXXX)"
-            FOUND_P=false
-            for f in /var/lib/clamav/*.ndb /var/lib/clamav/*.hdb /var/lib/clamav/*.hsb \
-                     /var/lib/clamav/*.db  /var/lib/clamav/*.ftm /var/lib/clamav/*.ldb \
-                     /var/lib/clamav/*.cdb /var/lib/clamav/*.fp; do
-                [ -f "$f" ] || continue
-                BNAME=$(basename "$f")
-                mv "$f" "$QDIR/"
-                if clamscan --no-summary --database=/var/lib/clamav "$_CVAL_TMP" &>/dev/null; then
-                    echo "    Suppression : $BNAME (coupable)"
-                    rm -f "$QDIR/$BNAME"
-                    CULPRITS_P=$((CULPRITS_P + 1))
-                    FOUND_P=true
-                    break
-                else
-                    mv "$QDIR/$BNAME" /var/lib/clamav/
-                fi
-            done
-            rm -rf "$QDIR"
-            if ! $FOUND_P; then
-                echo ">>> [Hook Perms] ⚠ Conflit non isolable — purge des fichiers tiers."
-                find /var/lib/clamav \( -name "*.ndb" -o -name "*.hdb" -o -name "*.hsb" \
-                    -o -name "*.db" -o -name "*.ftm" -o -name "*.ldb" \
-                    -o -name "*.cdb" -o -name "*.fp" \) -delete 2>/dev/null || true
-                break
-            fi
-        done
-        [ "$CULPRITS_P" -gt 0 ] && echo ">>> [Hook Perms] ✅ Base assainie ($CULPRITS_P fichier(s) retiré(s))."
-    fi
-    rm -f "$_CVAL_TMP"
-fi
-
 # YARA
 chmod -R 755 /var/lib/yara-rules
 
@@ -1425,6 +1413,19 @@ ok "Règle udev USB (détection SSD/flash des supports amovibles) → includes.c
 # =============================================================================
 # Copie du code des 4 applications + du menu de sélection
 # =============================================================================
+step "Pilotes de systèmes de fichiers inutiles (supports non fiables)..."
+# Liste réduite par rapport à l'ISO de l'antivirus : VirtuPack a besoin de
+# btrfs, xfs, etc. pour les disques qu'il convertit
+mkdir -p config/includes.chroot/etc/modprobe.d
+for fs in adfs affs befs bfs cramfs efs freevxfs hpfs jffs2 minix nilfs2 ocfs2 \
+          omfs qnx4 qnx6 sysv ufs vxfs; do
+    printf 'install %s /bin/false\nblacklist %s\n' "$fs" "$fs"
+done > config/includes.chroot/etc/modprobe.d/kiosk-fs-hardening.conf
+
+# Empreinte reprise par l'installateur pour le système sur disque
+mkdir -p config/includes.chroot/etc
+echo "$GRUB_PWHASH" > config/includes.chroot/etc/kiosk-grub.pwhash
+
 step "Désactivation des consoles texte..."
 mkdir -p config/includes.chroot/etc/systemd/system
 for unit in getty@.service autovt@.service serial-getty@.service \
@@ -1467,6 +1468,8 @@ UI vesamenu.c32
 DEFAULT live
 TIMEOUT 150
 PROMPT 0
+NOESCAPE 1
+ALLOWOPTIONS 0
 
 MENU TITLE Borne Multiservices - Menu de demarrage
 
@@ -1492,21 +1495,23 @@ mkdir -p config/includes.binary/boot/grub
 cat > config/includes.binary/boot/grub/grub.cfg << GRUBMENU
 set default=0
 set timeout=15
+set superusers="maintenance"
+password_pbkdf2 maintenance ${GRUB_PWHASH}
 if [ x\$feature_all_video_module = xy ]; then
   insmod all_video
 fi
 
-menuentry "Demarrer (menu de selection)" {
+menuentry "Demarrer (menu de selection)" --unrestricted {
   linux /live/vmlinuz ${BOOT_PARAMS}
   initrd /live/initrd.img
 }
 
-menuentry "Installer sur le disque (kiosque persistant)" {
+menuentry "Installer sur le disque (kiosque persistant)" --unrestricted {
   linux /live/vmlinuz ${BOOT_PARAMS} installer=1
   initrd /live/initrd.img
 }
 
-menuentry "Demarrer - Sans echec (nomodeset)" {
+menuentry "Demarrer - Sans echec (nomodeset)" --unrestricted {
   linux /live/vmlinuz ${BOOT_PARAMS} nomodeset
   initrd /live/initrd.img
 }
@@ -1533,6 +1538,8 @@ UI vesamenu.c32
 DEFAULT live
 TIMEOUT 150
 PROMPT 0
+NOESCAPE 1
+ALLOWOPTIONS 0
 
 MENU TITLE Borne Multiservices - Menu de demarrage
 
@@ -1566,22 +1573,24 @@ write_grub() {
     cat > "\$CFG" << GRUBMENU
 set default=0
 set timeout=15
+set superusers="maintenance"
+password_pbkdf2 maintenance ${GRUB_PWHASH}
 
 if [ x\\\$feature_all_video_module = xy ]; then
   insmod all_video
 fi
 
-menuentry "Demarrer (menu de selection)" {
+menuentry "Demarrer (menu de selection)" --unrestricted {
   linux /live/vmlinuz \${BOOT_PARAMS}
   initrd /live/initrd.img
 }
 
-menuentry "Installer sur le disque (kiosque persistant)" {
+menuentry "Installer sur le disque (kiosque persistant)" --unrestricted {
   linux /live/vmlinuz \${BOOT_PARAMS} installer=1
   initrd /live/initrd.img
 }
 
-menuentry "Demarrer - Sans echec (nomodeset)" {
+menuentry "Demarrer - Sans echec (nomodeset)" --unrestricted {
   linux /live/vmlinuz \${BOOT_PARAMS} nomodeset
   initrd /live/initrd.img
 }
