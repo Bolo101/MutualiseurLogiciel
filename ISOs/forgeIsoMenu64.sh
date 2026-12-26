@@ -68,6 +68,7 @@ set -euo pipefail
 
 # ── Variables ─────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"   # racine du dépôt (ce script est dans ISOs/)
 WORK_DIR="$(pwd)/debian-live-build"
 REPOS_DIR="$(pwd)/repos-src"
 
@@ -107,7 +108,7 @@ for cmd in lb wget curl python3 unzip rsync xorriso git; do
         || err "Commande manquante : $cmd  →  apt install live-build wget curl python3 unzip git"
 done
 
-[[ -f "$SCRIPT_DIR/menu_selector/main.py" ]] \
+[[ -f "$ROOT_DIR/menu_selector/main.py" ]] \
     || err "menu_selector/main.py introuvable à côté de ce script (${SCRIPT_DIR})"
 ok "Pré-requis OK"
 
@@ -1448,7 +1449,7 @@ for app in shadowclone e-broyeur virtupack bastion-antiviral; do
     # les dépôts ne sont pas modifiés)
     found=0
     while IFS= read -r -d '' cred; do
-        cp "$SCRIPT_DIR/menu_selector/secure_credentials.py" "$cred"
+        cp "$ROOT_DIR/menu_selector/secure_credentials.py" "$cred"
         found=1
     done < <(find "$tmp" -name secure_credentials.py -print0)
     [[ $found -eq 1 ]] || err "$app : secure_credentials.py absent, mot de passe commun impossible"
@@ -1457,7 +1458,7 @@ for app in shadowclone e-broyeur virtupack bastion-antiviral; do
     rm -rf "$tmp"
     ok "  $app : paquet construit"
 done
-bash "$SCRIPT_DIR/build-deb.sh" "$PWD/config/packages.chroot" || err "Paquet du mutualiseur"
+bash "$ROOT_DIR/build-deb.sh" "$PWD/config/packages.chroot" || err "Paquet du mutualiseur"
 ok "Paquets placés dans config/packages.chroot/"
 
 # =============================================================================
