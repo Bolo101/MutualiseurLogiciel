@@ -68,7 +68,7 @@ cd MutualiseurLogiciel
 ```
 
 ```bash
-cd ISOs
+# depuis la racine du dépôt
 make               # ISO du mutualiseur
 make shadowclone   # ou : ebroyeur, virtupack, bastion (un logiciel seul, 64 bits)
 make ebroyeur32    # ou : virtupack32
@@ -106,6 +106,7 @@ Les images 64 bits protègent le menu GRUB : le démarrage normal est libre, mai
 ## Contenu du dépôt
 
 ```text
+makefile               relais vers ISOs/makefile
 ISOs/                  makefile et construction des ISO
 build-deb.sh           paquet du menu (mutualiseur-logiciel)
 menu_selector/         menu, administration, réseau et mise à jour
