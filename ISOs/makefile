@@ -14,9 +14,12 @@ SUDO := $(if $(filter 0,$(shell id -u)),,sudo)
 
 ISO64 := mutualiseur shadowclone ebroyeur virtupack bastion
 ISO32 := ebroyeur32 virtupack32
+# Mêmes ensembles, avec le mutualiseur et l'antivirus sans Avast
+ISO64_NA := mutualiseur-no-avast shadowclone ebroyeur virtupack bastion-no-avast
+NOAVAST := no-avast mutualiseur-no-avast bastion-no-avast full-no-avast full64-no-avast
 
 .DEFAULT_GOAL := mutualiseur
-.PHONY: all full full64 full32 $(ISO64) $(ISO32) check-mounts clean distclean help
+.PHONY: all full full64 full32 $(ISO64) $(ISO32) $(NOAVAST) check-mounts clean distclean help
 # Une seule construction live-build à la fois, même avec « make -j »
 .NOTPARALLEL:
 
@@ -24,6 +27,9 @@ all: mutualiseur
 full: full64 full32
 full64: $(ISO64)
 full32: $(ISO32)
+full-no-avast: full64-no-avast full32
+full64-no-avast: $(ISO64_NA)
+no-avast: mutualiseur-no-avast
 
 # $(1) dépôt   $(2) dossier du script dans le dépôt   $(3) script
 define build_unit
@@ -35,16 +41,27 @@ else \
 fi
 @mkdir -p "$(OUT)"
 $(SUDO) rm -f $(SRC)/$(1)/$(2)/*.iso
-cd "$(SRC)/$(1)/$(2)" && $(SUDO) bash $(3)
+@if [ "$(4)" = 0 ] && ! grep -q WITH_AVAST "$(SRC)/$(1)/$(2)/$(3)"; then \
+	echo "ERREUR : le script de la branche $(BRANCH) ne sait pas exclure Avast"; exit 1; \
+fi
+cd "$(SRC)/$(1)/$(2)" && $(SUDO) env WITH_AVAST=$(4) bash $(3)
 $(SUDO) mv $(SRC)/$(1)/$(2)/*.iso "$(OUT)/"
 endef
 
+# $(1) : 1 avec Avast, 0 sans
+define build_mutualiseur
+@echo "=== Mutualiseur logiciel (WITH_AVAST=$(1)) ==="
+@mkdir -p "$(OUT)"
+$(SUDO) rm -f borne-multiservices-*.iso
+$(SUDO) env WITH_AVAST=$(1) bash forgeIsoMenu64.sh
+$(SUDO) mv borne-multiservices-*.iso "$(OUT)/"
+endef
+
 mutualiseur:
-	@echo "=== Mutualiseur logiciel ==="
-	@mkdir -p "$(OUT)"
-	$(SUDO) rm -f borne-multiservices-*.iso
-	$(SUDO) bash forgeIsoMenu64.sh
-	$(SUDO) mv borne-multiservices-*.iso "$(OUT)/"
+	$(call build_mutualiseur,1)
+
+mutualiseur-no-avast:
+	$(call build_mutualiseur,0)
 
 shadowclone:
 	$(call build_unit,shadowClone,iso,forgeIso.sh)
@@ -56,7 +73,10 @@ virtupack:
 	$(call build_unit,VirtuPack,iso/iso-64-bits,forgeIso64.sh)
 
 bastion:
-	$(call build_unit,Bastion-Antiviral,iso,forgeIso64.sh)
+	$(call build_unit,Bastion-Antiviral,iso,forgeIso64.sh,1)
+
+bastion-no-avast:
+	$(call build_unit,Bastion-Antiviral,iso,forgeIso64.sh,0)
 
 ebroyeur32:
 	$(call build_unit,e-Broyeur,iso/iso-32-bits,forgeIso32.sh)
@@ -75,22 +95,21 @@ check-mounts:
 
 # Supprime les dossiers de travail et les sources, conserve out/
 clean: check-mounts
-	$(SUDO) rm -rf debian-live-build repos-src "$(SRC)"
+	$(SUDO) rm -rf debian-live-build debian-live-build-no-avast repos-src "$(SRC)"
 
 distclean: clean
 	$(SUDO) rm -rf "$(OUT)"
 
 help:
-	@echo "make               ISO du mutualiseur"
-	@echo "make shadowclone   ISO du cloneur seul"
-	@echo "make ebroyeur      ISO d'e-Broyeur 64 bits"
-	@echo "make virtupack     ISO de VirtuPack 64 bits"
-	@echo "make bastion       ISO de l'antivirus"
-	@echo "make ebroyeur32    ISO d'e-Broyeur 32 bits"
-	@echo "make virtupack32   ISO de VirtuPack 32 bits"
-	@echo "make full          les 7 ISO (5 en 64 bits, 2 en 32 bits)"
-	@echo "make full64        les 5 ISO 64 bits"
-	@echo "make full32        les 2 ISO 32 bits"
-	@echo "make -k full       continue même si une ISO échoue"
-	@echo "make clean         supprime les dossiers de travail"
-	@echo "make distclean     clean, puis supprime les ISO"
+	@echo "make                   ISO du mutualiseur, avec Avast"
+	@echo "make no-avast          ISO du mutualiseur, sans Avast"
+	@echo "make bastion           ISO de l'antivirus, avec Avast"
+	@echo "make bastion-no-avast  ISO de l'antivirus, sans Avast"
+	@echo "make shadowclone       ISO du cloneur"
+	@echo "make ebroyeur          ISO d'e-Broyeur 64 bits (ebroyeur32 : 32 bits)"
+	@echo "make virtupack         ISO de VirtuPack 64 bits (virtupack32 : 32 bits)"
+	@echo "make full              les 7 ISO, avec Avast"
+	@echo "make full-no-avast     les 7 ISO, sans Avast"
+	@echo "make -k full           continue même si une ISO échoue"
+	@echo "make clean             supprime les dossiers de travail"
+	@echo "make distclean         clean, puis supprime les ISO"
