@@ -4,7 +4,7 @@
 # =============================================================================
 
 GITHUB ?= https://github.com/Bolo101
-BRANCH ?= package
+BRANCH ?= master
 
 SRC := $(CURDIR)/sources
 OUT := $(CURDIR)/out
