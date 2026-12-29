@@ -67,21 +67,28 @@ git clone -b package https://github.com/Bolo101/MutualiseurLogiciel.git
 cd MutualiseurLogiciel
 ```
 
-```bash
-# depuis la racine du dépôt
-make               # ISO du mutualiseur
-make shadowclone   # ou : ebroyeur, virtupack, bastion (un logiciel seul, 64 bits)
-make ebroyeur32    # ou : virtupack32
-make full          # les 7 ISO : 5 en 64 bits et 2 en 32 bits
-make -k full       # continue même si l’une échoue
-make clean         # supprime les dossiers de travail
-make distclean     # supprime aussi les ISO
-```
+### Avec ou sans Avast
 
-Les images sont placées dans `ISOs/out/`. Le mutualiseur récupère la branche `package` des quatre dépôts et construit les cinq paquets. Les ISO individuelles sont construites par le script de chaque dépôt.
+Aucune image contenant Avast n’est distribuée : **pour disposer de la version avec Avast, vous devez construire vous-même l’ISO** avec le script de ce dépôt, et posséder une licence Avast. L’ISO obtenue est réservée à votre usage : ne la redistribuez pas sans l’accord de l’éditeur.
+
+| Commande (depuis la racine) | Résultat | Avast |
+|---|---|---|
+| `make` | ISO du mutualiseur | inclus |
+| `make no-avast` | ISO du mutualiseur, distribuable | absent |
+| `make bastion` | antivirus seul | inclus |
+| `make bastion-no-avast` | antivirus seul | absent |
+| `make shadowclone`, `ebroyeur`, `virtupack` | un logiciel seul, 64 bits | non concerné |
+| `make ebroyeur32`, `virtupack32` | un logiciel seul, 32 bits | non concerné |
+| `make full` | les 7 ISO | inclus dans le mutualiseur et l’antivirus |
+| `make full-no-avast` | les 7 ISO | absent |
+
+`make -k full` continue si une construction échoue. `make clean` supprime les dossiers de travail, `make distclean` supprime aussi les ISO.
+
+Les images sans Avast portent le suffixe `-sans-avast`. Les images sont placées dans `ISOs/out/`. Le mutualiseur récupère la branche `package` des quatre dépôts et construit les cinq paquets. Les ISO individuelles sont construites par le script de chaque dépôt.
 
 ```bash
 # /dev/sdX : la clé USB (vérifiez avec lsblk, son contenu sera effacé)
+# pour la version sans Avast : ISOs/out/borne-multiservices-v1.1-sans-avast.iso
 sudo dd if=ISOs/out/borne-multiservices-v1.1.iso of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
@@ -114,4 +121,10 @@ menu_selector/         menu, administration, réseau et mise à jour
 
 ## Licence
 
-Ce projet est sous licence [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). Voir le fichier `LICENSE`.
+Copyright © 2026 Iglesias Guillaume
+
+Ce projet est un logiciel libre distribué sous la [GNU General Public License](https://www.gnu.org/licenses/gpl-3.0.fr.html), version 3 ou toute version ultérieure (`GPL-3.0-or-later`). Vous pouvez l’utiliser, l’étudier, le modifier, le redistribuer et le vendre. Toute version modifiée que vous distribuez doit rester sous la même licence, avec son code source. Ce logiciel est fourni sans aucune garantie. Voir le fichier `LICENSE`.
+
+**Avast est un composant facultatif et propriétaire**, non couvert par cette licence. Il reste soumis au [contrat de licence de son éditeur](https://www.avast.com/eula) et demande une licence valide. Les autres logiciels tiers conservent également leur propre licence.
+
+![GPL v3](https://www.gnu.org/graphics/gplv3-88x31.png)
