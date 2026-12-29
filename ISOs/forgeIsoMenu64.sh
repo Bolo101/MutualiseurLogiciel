@@ -86,7 +86,15 @@ SIGBASE_URL="https://github.com/Neo23x0/signature-base/archive/refs/heads/master
 # avec le build-deb.sh de la branche « package » de chaque dépôt.
 REPO_BRANCH="package"
 
-ISO_NAME="$(pwd)/borne-multiservices-v1.1.iso"
+# Avast (propriétaire) est inclus par défaut. WITH_AVAST=0 construit une image
+# distribuable ; une image avec Avast ne doit pas être redistribuée sans accord.
+WITH_AVAST="${WITH_AVAST:-1}"
+case "$WITH_AVAST" in
+    1) ISO_NAME="$(pwd)/borne-multiservices-v1.1.iso" ;;
+    0) ISO_NAME="$(pwd)/borne-multiservices-v1.1-sans-avast.iso"
+       WORK_DIR="$(pwd)/debian-live-build-no-avast" ;;
+    *) echo "WITH_AVAST doit valoir 0 ou 1" >&2; exit 1 ;;
+esac
 
 # Paramètres de boot communs (réutilisés dans syslinux + GRUB)
 BOOT_PARAMS="boot=live components quiet splash hostname=borne-multiservices username=kiosk locales=fr_FR.UTF-8 keyboard-layouts=fr noeject nopersistent"
@@ -607,6 +615,9 @@ chmod +x config/hooks/normal/0200-yara-rules.hook.chroot
 ok "Hook YARA créé"
 
 # ── Hook 0250 : installation Avast Business for Linux (Bastion-Antiviral) ───
+# Reste d'un build précédent avec Avast dans le même dossier
+rm -f config/hooks/normal/0250-avast-install.hook.chroot
+if [[ "$WITH_AVAST" == 1 ]]; then
 step "Création du hook d'installation Avast Business..."
 cat > config/hooks/normal/0250-avast-install.hook.chroot << 'HOOK'
 #!/bin/bash
@@ -706,6 +717,7 @@ echo ">>> [Hook Avast] ✅ Installation terminée. Licence requise — voir /etc
 HOOK
 chmod +x config/hooks/normal/0250-avast-install.hook.chroot
 ok "Hook Avast créé"
+fi  # WITH_AVAST
 
 # ── Hook 0300 : configuration système, utilisateur kiosque, session ─────────
 step "Création du hook de configuration système / menu kiosque..."
@@ -1624,6 +1636,16 @@ done
 [[ -n "$ISO_FOUND" ]] || err "ISO introuvable après la build. Consultez /tmp/lb-build.log"
 ISO_SIZE=$(du -h "$ISO_FOUND" | cut -f1)
 ok "ISO : $ISO_FOUND ($ISO_SIZE)"
+
+# ── Contrôle : le contenu correspond-il à la variante demandée ? ──────────────
+DPKG_STATUS="chroot/var/lib/dpkg/status"
+if [[ "$WITH_AVAST" == 0 ]]; then
+    [[ -f "$DPKG_STATUS" ]] || { echo "Contrôle Avast impossible : $DPKG_STATUS introuvable" >&2; exit 1; }
+    ! grep -qE '^Package: avast' "$DPKG_STATUS" \
+        || { echo "Avast présent dans la variante SANS Avast : ISO non livrée" >&2; exit 1; }
+elif ! grep -qsE '^Package: avast' "$DPKG_STATUS"; then
+    echo "ATTENTION : Avast n'a pas été installé (voir /tmp/lb-build.log)" >&2
+fi
 
 step "Finalisation..."
 mv "$ISO_FOUND" "$ISO_NAME"
