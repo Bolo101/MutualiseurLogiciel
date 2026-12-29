@@ -29,7 +29,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from admin_interface import open_admin_panel
+from admin_interface import ensure_password_changed, open_admin_panel
 
 LOG_DIR = "/var/log/kiosk-menu"
 LOG_FILE = os.path.join(LOG_DIR, "menu.log")
@@ -44,28 +44,28 @@ APPS = [
         "id": "shadowclone",
         "title": "Cloneur de disque",
         "subtitle": "Dupliquez un disque, en toute simplicité",
-        "command": ["/usr/local/bin/app-shadowclone"],
+        "command": ["sudo", "-E", "/usr/bin/disk-cloner-installer"],
         "color": "#1f6feb",
     },
     {
         "id": "e-broyeur",
         "title": "Broyeur de disque",
         "subtitle": "Effacement sécurisé et définitif (HDD / SSD)",
-        "command": ["/usr/local/bin/app-broyeur"],
+        "command": ["sudo", "-E", "/usr/bin/broyeur-installer"],
         "color": "#d1242f",
     },
     {
         "id": "virtupack",
         "title": "Machine virtuelle",
         "subtitle": "Transformez un poste physique en machine virtuelle",
-        "command": ["/usr/local/bin/app-virtupack"],
+        "command": ["sudo", "-E", "/usr/bin/vp-installer"],
         "color": "#8250df",
     },
     {
         "id": "bastion-antiviral",
         "title": "Antivirus USB",
         "subtitle": "Scannez une clé en toute confiance",
-        "command": ["/usr/local/bin/app-antivirus"],
+        "command": ["sudo", "-E", "/usr/bin/bastion-antivirus"],
         "color": "#1a7f37",
     },
 ]
@@ -358,6 +358,8 @@ class KioskMenu:
         self._clock_var = tk.StringVar()
         self.build_ui()
         self._tick_clock()
+        # Premier démarrage : le mot de passe d'usine doit être remplacé
+        self.root.after(500, lambda: ensure_password_changed(self.root))
 
     # ── Construction de l'interface ──────────────────────────────────────
     def build_ui(self) -> None:

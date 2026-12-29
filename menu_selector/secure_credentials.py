@@ -65,6 +65,11 @@ SALT_BYTES = 16
 MAX_BACKOFF_SECONDS = 30
 MIN_PASSWORD_LENGTH = 4
 
+# Mot de passe commun : actif seulement si ce dossier existe (créé par l'ISO du
+# mutualiseur). Sans lui, chaque application garde son propre mot de passe.
+SHARED_DIR = "/etc/kiosk-auth"
+SHARED_MIN_PASSWORD_LENGTH = 8
+
 
 class SecureCredentialStore:
     """Stocke et vérifie un unique mot de passe administrateur de façon
@@ -74,7 +79,27 @@ class SecureCredentialStore:
                  iterations: int = DEFAULT_ITERATIONS) -> None:
         self.path = path
         self.iterations = iterations
+        self.min_length = MIN_PASSWORD_LENGTH
+        local_path = None
+        if os.path.isdir(SHARED_DIR):
+            local_path, self.path = path, os.path.join(SHARED_DIR, "admin.cred")
+            self.min_length = SHARED_MIN_PASSWORD_LENGTH
         self._ensure_storage(default_password)
+        if local_path:
+            self._link_local(local_path)
+
+    def _link_local(self, local_path: str) -> None:
+        """Remplace le fichier propre à l'application par un lien vers le
+        fichier commun : les tests d'existence des applications restent vrais."""
+        if os.path.islink(local_path) and os.readlink(local_path) == self.path:
+            return
+        tmp_path = f"{local_path}.{os.getpid()}.lnk"
+        try:
+            os.makedirs(os.path.dirname(local_path), exist_ok=True)
+            os.symlink(self.path, tmp_path)
+            os.replace(tmp_path, local_path)
+        except OSError:
+            pass
 
     # ── Initialisation ────────────────────────────────────────────────────
     def _dir(self) -> str:
@@ -121,6 +146,10 @@ class SecureCredentialStore:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(data, fh)
             os.chmod(tmp_path, 0o600)
+            if os.geteuid() == 0:
+                # Le menu (non root) doit pouvoir relire un fichier écrit par root
+                owner = os.stat(d)
+                os.chown(tmp_path, owner.st_uid, owner.st_gid)
             os.replace(tmp_path, self.path)
         except Exception:
             try:
@@ -190,8 +219,8 @@ class SecureCredentialStore:
             return False, f"Compte temporairement verrouillé, réessayez dans {wait}s."
         if not ok:
             return False, "Mot de passe actuel incorrect."
-        if len(new_password) < MIN_PASSWORD_LENGTH:
-            return False, f"Le nouveau mot de passe doit comporter au moins {MIN_PASSWORD_LENGTH} caractères."
+        if len(new_password) < self.min_length:
+            return False, f"Le nouveau mot de passe doit comporter au moins {self.min_length} caractères."
         self._write_new(new_password)
         return True, "Mot de passe modifié avec succès."
 
@@ -199,7 +228,7 @@ class SecureCredentialStore:
         """Définit le mot de passe SANS vérifier l'ancien. Réservé aux flux
         où l'appelant a déjà validé l'autorisation par un autre moyen
         (ex. panneau d'administration déjà déverrouillé)."""
-        if len(new_password) < MIN_PASSWORD_LENGTH:
-            return False, f"Le mot de passe doit comporter au moins {MIN_PASSWORD_LENGTH} caractères."
+        if len(new_password) < self.min_length:
+            return False, f"Le mot de passe doit comporter au moins {self.min_length} caractères."
         self._write_new(new_password)
         return True, "Mot de passe modifié avec succès."

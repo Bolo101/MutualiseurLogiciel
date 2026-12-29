@@ -1,39 +1,38 @@
-# =============================================================================
-# Makefile - Borne Multiservices (shadowClone / e-Broyeur / VirtuPack / Bastion-Antiviral)
-# =============================================================================
+# Relais : les constructions sont définies dans ISOs/makefile
+TARGETS := all mutualiseur shadowclone ebroyeur virtupack bastion \
+           ebroyeur32 virtupack32 full full64 full32 clean distclean \
+           no-avast mutualiseur-no-avast bastion-no-avast full-no-avast full64-no-avast
 
-SCRIPT_ISO   := forgeIsoMenu64.sh
-BUILD_DIR    := ./debian-live-build
-REPOS_DIR    := ./repos-src
-ISO_FILE     := borne-multiservices-v1.0.iso
+.DEFAULT_GOAL := mutualiseur
+.PHONY: $(TARGETS) doc doc-clean
+.NOTPARALLEL:
 
-# Utilise sudo automatiquement si on n'est pas déjà root
-SUDO := $(if $(filter 0,$(shell id -u)),,sudo)
+$(TARGETS):
+	@$(MAKE) -C ISOs $@
 
-.PHONY: all clean distclean help
+# Documentation : PDF générés dans doc/pdf/ (nécessite Nix)
+DOC_TARGETS := doc-complet doc-synthese doc-public doc-carte
+.PHONY: $(DOC_TARGETS) check-doc help
 
-# Cible par défaut : clone les 4 dépôts et construit l'ISO.
-all:
-	chmod +x $(SCRIPT_ISO) && $(SUDO) bash $(SCRIPT_ISO)
+check-doc:
+	@test -f doc/Makefile || { echo "ERREUR : doc/Makefile introuvable, copiez le dossier doc/ à la racine"; exit 1; }
 
-# Supprime le répertoire de travail live-build et les dépôts clonés,
-# conserve l'ISO déjà générée.
-clean:
-	$(SUDO) rm -rf $(BUILD_DIR) $(REPOS_DIR)
+doc: check-doc
+	@$(MAKE) -C doc
 
-# Comme clean, mais supprime aussi l'ISO générée.
-distclean: clean
-	$(SUDO) rm -f $(ISO_FILE)
+$(DOC_TARGETS): doc-%: check-doc
+	@$(MAKE) -C doc $*
 
+doc-clean: check-doc
+	@$(MAKE) -C doc clean
+
+# Aide : celle des ISO, puis celle de la documentation
 help:
-	@echo "Cibles disponibles :"
-	@echo "  make all       - Clone les 4 depots et construit l'ISO"
-	@echo "  make clean     - Supprime le repertoire de build et les depots clones"
-	@echo "  make distclean - clean + supprime aussi l'ISO generee"
-
-# Catch-all pour les commandes invalides
-.DEFAULT:
-	@echo "Commande invalide : '$@'"
+	@$(MAKE) -s --no-print-directory -C ISOs help
 	@echo ""
-	@$(MAKE) help
-	@false
+	@echo "make doc               les 4 PDF dans doc/pdf/"
+	@echo "make doc-complet       dossier complet"
+	@echo "make doc-synthese      synthèse (3 pages)"
+	@echo "make doc-public        une page, public non technique"
+	@echo "make doc-carte         carte mentale"
+	@echo "make doc-clean         supprime doc/pdf/"

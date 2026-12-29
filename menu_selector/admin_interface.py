@@ -14,6 +14,7 @@ from tkinter import messagebox, simpledialog
 from typing import Callable, Optional
 
 from secure_credentials import SecureCredentialStore
+from system_admin import NetworkWindow, UpdateWindow, open_window
 
 CONFIG_DIR = "/etc/kiosk-menu"
 ADMIN_CRED_FILE = os.path.join(CONFIG_DIR, "admin.cred")
@@ -40,9 +41,11 @@ APPS = [
     },
 ]
 
+DEFAULT_PASSWORD = "0000"
+
 _store = SecureCredentialStore(
     path=ADMIN_CRED_FILE,
-    default_password="0000",
+    default_password=DEFAULT_PASSWORD,
 )
 
 
@@ -79,17 +82,20 @@ def save_apps_state(state: dict[str, bool]) -> bool:
         return False
 
 
-def _prompt_first_password(parent: tk.Widget) -> bool:
-    while True:
+def ensure_password_changed(parent: tk.Widget) -> None:
+    """
+    Impose le remplacement du mot de passe d'usine. La demande revient tant
+    qu'un nouveau mot de passe valide n'a pas été enregistré.
+    """
+    while _store.is_default_password(DEFAULT_PASSWORD):
         new_password = simpledialog.askstring(
             "Premier démarrage",
-            "Aucun mot de passe administrateur n'est défini.\n"
-            "Choisissez un mot de passe administrateur :",
+            "Choisissez le mot de passe administrateur de la borne :",
             show="•",
             parent=parent,
         )
         if new_password is None:
-            return False
+            continue
 
         confirm = simpledialog.askstring(
             "Confirmation",
@@ -98,27 +104,18 @@ def _prompt_first_password(parent: tk.Widget) -> bool:
             parent=parent,
         )
         if confirm is None:
-            return False
+            continue
 
         if new_password != confirm:
-            messagebox.showerror(
-                "Administration",
-                "Les mots de passe ne correspondent pas.",
-                parent=parent,
-            )
-            continue
-
-        ok, message = _store.force_set_password(new_password)
-        if not ok:
-            messagebox.showerror("Administration", message, parent=parent)
-            continue
-
-        messagebox.showinfo(
-            "Administration",
-            "Mot de passe administrateur enregistré.",
-            parent=parent,
-        )
-        return True
+            message = "Les mots de passe ne correspondent pas."
+        elif new_password == DEFAULT_PASSWORD:
+            message = "Le mot de passe d'usine est interdit."
+        else:
+            ok, message = _store.force_set_password(new_password)
+            if ok:
+                logging.info("Mot de passe administrateur d'usine remplacé.")
+                continue
+        messagebox.showerror("Administration", message, parent=parent)
 
 
 def _prompt_password(parent: tk.Widget) -> Optional[str]:
@@ -142,7 +139,7 @@ class AdminPanel(tk.Toplevel):
         self.attributes("-topmost", True)
         self.grab_set()
 
-        width, height = 520, 640
+        width, height = 520, min(760, parent.winfo_screenheight() - 40)
         self.geometry(
             "{}x{}+{}+{}".format(
                 width,
@@ -218,6 +215,18 @@ class AdminPanel(tk.Toplevel):
             padx=10,
             pady=10,
         ).pack(fill="x", padx=40, pady=4)
+
+        system_row = tk.Frame(self, bg="#161b22")
+        system_row.pack(fill="x", padx=40, pady=(12, 0))
+        for text, window_class in (("Réseau", NetworkWindow), ("Mise à jour", UpdateWindow)):
+            tk.Button(
+                system_row,
+                text=text,
+                font=("DejaVu Sans", 13),
+                command=lambda cls=window_class: open_window(self, cls),
+                padx=10,
+                pady=10,
+            ).pack(side="left", expand=True, fill="x", padx=2)
 
         tk.Label(
             self,
@@ -307,6 +316,14 @@ class AdminPanel(tk.Toplevel):
             )
             return
 
+        if new_password == DEFAULT_PASSWORD:
+            messagebox.showerror(
+                "Administration",
+                "Le mot de passe d'usine est interdit.",
+                parent=self,
+            )
+            return
+
         ok, message = _store.change_password(old_password, new_password)
         if not ok:
             messagebox.showerror("Administration", message, parent=self)
@@ -344,9 +361,7 @@ class AdminPanel(tk.Toplevel):
 
 
 def open_admin_panel(parent: tk.Widget, on_state_changed: Optional[Callable[[], None]] = None) -> None:
-    if not os.path.exists(ADMIN_CRED_FILE):
-        if not _prompt_first_password(parent):
-            return
+    ensure_password_changed(parent)
 
     password = _prompt_password(parent)
     if password is None:

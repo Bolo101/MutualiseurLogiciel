@@ -19,7 +19,7 @@
 # ║      commande système (aucun shim poweroff/systemctl).                       ║
 # ║    - L'extinction RÉELLE de la borne se fait exclusivement depuis le          ║
 # ║      panneau d'Administration du menu, protégé par mot de passe               ║
-# ║      (/etc/kiosk-menu/admin.pass), via `systemctl poweroff` en chemin        ║
+# ║      (/etc/kiosk-auth/admin.cred), via `systemctl poweroff` en chemin        ║
 # ║      absolu.                                                                  ║
 # ║    - Ce même panneau d'Administration permet d'activer/désactiver chaque     ║
 # ║      bouton du menu principal (/etc/kiosk-menu/apps_state.json). Un          ║
@@ -68,6 +68,7 @@ set -euo pipefail
 
 # ── Variables ─────────────────────────────────────────────────────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"   # racine du dépôt (ce script est dans ISOs/)
 WORK_DIR="$(pwd)/debian-live-build"
 REPOS_DIR="$(pwd)/repos-src"
 
@@ -81,23 +82,25 @@ declare -A REPO_URL=(
 SIGBASE_URL="https://github.com/Neo23x0/signature-base/archive/refs/heads/master.zip"
 
 # ── Sous-dossier de code retenu par application ──────────────────────────────
-# shadowClone, e-Broyeur et VirtuPack : leur code utile vit dans
-# code_installer/ (panneau admin protégé par mot de passe inclus,
-# config_manager, etc.).
-# Bastion-Antiviral : son code vit dans code/ (il inclut déjà nativement
-# l'authentification via admin_auth.py, il n'y a pas de code_installer/
-# séparé dans ce dépôt).
-declare -A REPO_CODE_SUBDIR=(
-    [shadowclone]="code_installer"
-    [e-broyeur]="code_installer"
-    [virtupack]="code_installer"
-    [bastion-antiviral]="code"
-)
+# Les quatre applications sont installées par leurs paquets .deb, construits
+# avec le build-deb.sh de la branche « package » de chaque dépôt.
+REPO_BRANCH="package"
 
-ISO_NAME="$(pwd)/borne-multiservices-v1.1.iso"
+# Avast (propriétaire) est inclus par défaut. WITH_AVAST=0 construit une image
+# distribuable ; une image avec Avast ne doit pas être redistribuée sans accord.
+WITH_AVAST="${WITH_AVAST:-1}"
+case "$WITH_AVAST" in
+    1) ISO_NAME="$(pwd)/borne-multiservices-v1.1.iso" ;;
+    0) ISO_NAME="$(pwd)/borne-multiservices-v1.1-sans-avast.iso"
+       WORK_DIR="$(pwd)/debian-live-build-no-avast" ;;
+    *) echo "WITH_AVAST doit valoir 0 ou 1" >&2; exit 1 ;;
+esac
 
 # Paramètres de boot communs (réutilisés dans syslinux + GRUB)
 BOOT_PARAMS="boot=live components quiet splash hostname=borne-multiservices username=kiosk locales=fr_FR.UTF-8 keyboard-layouts=fr noeject nopersistent"
+
+# Mot de passe GRUB aléatoire, haché puis oublié : le menu n'est pas modifiable
+GRUB_PWHASH="$(python3 -c 'import hashlib,os; s=os.urandom(64); h=hashlib.pbkdf2_hmac("sha512", os.urandom(48).hex().encode(), s, 10000); print("grub.pbkdf2.sha512.10000."+s.hex().upper()+"."+h.hex().upper())')"
 
 # ── Couleurs ──────────────────────────────────────────────────────────────────
 GREEN="\e[32m"; YELLOW="\e[33m"; RED="\e[31m"; RESET="\e[0m"
@@ -113,33 +116,27 @@ for cmd in lb wget curl python3 unzip rsync xorriso git; do
         || err "Commande manquante : $cmd  →  apt install live-build wget curl python3 unzip git"
 done
 
-[[ -f "$SCRIPT_DIR/menu_selector/main.py" ]] \
+[[ -f "$ROOT_DIR/menu_selector/main.py" ]] \
     || err "menu_selector/main.py introuvable à côté de ce script (${SCRIPT_DIR})"
 ok "Pré-requis OK"
 
 # ── Récapitulatif des sous-dossiers de code retenus ──────────────────────────
-step "Sous-dossier de code retenu par application :"
-for _app in shadowclone e-broyeur virtupack bastion-antiviral; do
-    printf "    %-20s -> %s\n" "$_app" "${REPO_CODE_SUBDIR[$_app]}"
-done
-
-# ── Récupération / mise à jour des 4 dépôts sources ───────────────────────────
 step "Récupération des 4 dépôts applicatifs..."
 mkdir -p "$REPOS_DIR"
 for app in "${!REPO_URL[@]}"; do
     dest="$REPOS_DIR/$app"
     if [[ -d "$dest/.git" ]]; then
-        echo "  ↻ $app déjà cloné — git pull"
-        git -C "$dest" pull --ff-only -q || warn "$app : pull échoué, on garde la copie locale"
+        echo "  ↻ $app déjà cloné — mise à jour"
+        if git -C "$dest" fetch -q --depth 1 origin "$REPO_BRANCH"; then
+            git -C "$dest" checkout -qf FETCH_HEAD
+        else
+            warn "$app : mise à jour impossible, on garde la copie locale"
+        fi
     else
         echo "  ⬇ Clonage de $app…"
-        git clone --depth 1 "${REPO_URL[$app]}" "$dest" -q
+        git clone -q --depth 1 --branch "$REPO_BRANCH" "${REPO_URL[$app]}" "$dest"
     fi
-    code_subdir="${REPO_CODE_SUBDIR[$app]}"
-    [[ -d "$dest/$code_subdir" ]] \
-        || err "$app : sous-dossier '$code_subdir' introuvable dans $dest"
-    [[ -f "$dest/$code_subdir/main.py" ]] \
-        || err "$app : main.py introuvable dans $dest/$code_subdir"
+    [[ -f "$dest/build-deb.sh" ]] || err "$app : build-deb.sh introuvable dans $dest"
 done
 ok "Les 4 dépôts sont prêts (${REPOS_DIR})"
 
@@ -165,6 +162,9 @@ lb config \
     --bootappend-live "${BOOT_PARAMS}" \
     --bootloaders "syslinux,grub-efi" \
     --binary-images iso-hybrid \
+    --archive-areas "main contrib non-free non-free-firmware" \
+    --security true \
+    --updates true \
     --apt-options "--yes"
 # NOTE : --no-install-recommends a été retiré (comme dans forgeIso64.sh). Il coupait
 # des paquets « recommends » de xorg/openbox/lightdm nécessaires à une session
@@ -175,13 +175,10 @@ ok "live-build configuré"
 
 # ── Dépôts Debian ─────────────────────────────────────────────────────────────
 mkdir -p config/archives
-cat > config/archives/debian.list.chroot << 'EOF'
-deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
-deb-src http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
-deb http://security.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
-deb-src http://security.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
-EOF
-ok "Dépôts Debian configurés (Avast est géré par le hook 0250, pas ici)"
+# Les dépôts sont définis par « lb config » ci-dessus, pour la construction ET
+# pour l'image finale. On retire l'ancien fichier d'un build précédent (doublons).
+rm -f config/archives/debian.list.chroot
+ok "Dépôts Debian : sécurité, mises à jour et non-free-firmware"
 
 # ── Liste des paquets (union des besoins des 4 applications) ────────────────
 step "Définition des paquets (union shadowClone + e-Broyeur + VirtuPack + Bastion-Antiviral)..."
@@ -228,13 +225,6 @@ pkexec
 openbox
 lightdm
 xfwm4
-xfce4-session
-xfdesktop4
-xfce4-panel
-xfce4-terminal
-thunar
-xfce4-appfinder
-xfce4-power-manager
 xterm
 # ── Kiosk – verrouillage de session ──────────────────────────────────────────
 xdotool
@@ -625,6 +615,9 @@ chmod +x config/hooks/normal/0200-yara-rules.hook.chroot
 ok "Hook YARA créé"
 
 # ── Hook 0250 : installation Avast Business for Linux (Bastion-Antiviral) ───
+# Reste d'un build précédent avec Avast dans le même dossier
+rm -f config/hooks/normal/0250-avast-install.hook.chroot
+if [[ "$WITH_AVAST" == 1 ]]; then
 step "Création du hook d'installation Avast Business..."
 cat > config/hooks/normal/0250-avast-install.hook.chroot << 'HOOK'
 #!/bin/bash
@@ -724,6 +717,7 @@ echo ">>> [Hook Avast] ✅ Installation terminée. Licence requise — voir /etc
 HOOK
 chmod +x config/hooks/normal/0250-avast-install.hook.chroot
 ok "Hook Avast créé"
+fi  # WITH_AVAST
 
 # ── Hook 0300 : configuration système, utilisateur kiosque, session ─────────
 step "Création du hook de configuration système / menu kiosque..."
@@ -756,37 +750,27 @@ echo "kiosk ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/kiosk
 chmod 0440 /etc/sudoers.d/kiosk
 
 # ── Répertoires applicatifs ──────────────────────────────────────────────────
-for app in shadowclone e-broyeur virtupack bastion-antiviral; do
-    mkdir -p "/opt/apps/$app"
-done
-mkdir -p /opt/kiosk-menu
 mkdir -p /etc/kiosk-menu
+# Mot de passe administrateur commun au menu et aux 4 applications
+mkdir -p /etc/kiosk-auth
+chown kiosk:kiosk /etc/kiosk-auth
+chmod 700 /etc/kiosk-auth
 mkdir -p /var/log/kiosk-menu
 chown kiosk:kiosk /var/log/kiosk-menu
+# Compte dédié à la visionneuse de rapports de l'antivirus (VIEWER_USER) :
+# sans lui, Evince tournerait sous « kiosk », qui a sudo sans mot de passe
+id scanner &>/dev/null || useradd --system --create-home --shell /usr/sbin/nologin scanner
+
+# Comme sur l'ISO de l'antivirus : pas de démon au démarrage, pas de SysRq
+systemctl disable clamav-daemon clamav-freshclam 2>/dev/null || true
+systemctl mask ctrl-alt-del.target
+mkdir -p /etc/sysctl.d
+echo "kernel.sysrq = 0" > /etc/sysctl.d/99-kiosk.conf
+
 mkdir -p /mnt/avscan_usb && chmod 777 /mnt/avscan_usb
 mkdir -p /etc/virusscanner && chmod 700 /etc/virusscanner
 mkdir -p /var/lib/yara-rules/signature-base /var/lib/yara-rules/custom
 chmod -R 755 /var/lib/yara-rules
-# /opt/apps/pdf et /opt/apps/img : pdf_viewer.py et gui.py (Bastion-Antiviral)
-# résolvent ces dossiers en "../pdf" et "../img", relatifs à leur propre
-# répertoire (/opt/apps/bastion-antiviral/). Cela pointe donc vers
-# /opt/apps/pdf et /opt/apps/img — PAS /opt/pdf ni /opt/img. Le contenu réel
-# de ces dossiers (racine du dépôt, sibling de code/) est copié plus bas,
-# juste après la copie du code des 4 applications.
-mkdir -p /opt/apps/pdf && chmod 775 /opt/apps/pdf && chown kiosk:kiosk /opt/apps/pdf 2>/dev/null || true
-mkdir -p /opt/apps/img && chmod 755 /opt/apps/img
-
-# ── Mot de passe admin du menu (panneau Administration) ─────────────────────
-# Valeur par défaut à CHANGER IMPÉRATIVEMENT après le premier déploiement.
-# Le menu tourne en tant qu'utilisateur "kiosk" (pas root) : ce fichier doit
-# donc lui appartenir pour qu'il puisse le lire au moment de vérifier le
-# mot de passe saisi.
-if [[ ! -f /etc/kiosk-menu/admin.pass ]]; then
-    echo "0000" > /etc/kiosk-menu/admin.pass
-fi
-chown kiosk:kiosk /etc/kiosk-menu/admin.pass
-chmod 600 /etc/kiosk-menu/admin.pass
-
 # ── État des boutons du menu principal (activé/désactivé par appli) ────────
 # Écrit/lu par le menu lui-même (utilisateur kiosk) depuis le panneau
 # d'Administration : doit donc lui appartenir également.
@@ -804,34 +788,10 @@ chown kiosk:kiosk /etc/kiosk-menu/apps_state.json
 chmod 644 /etc/kiosk-menu/apps_state.json
 chown kiosk:kiosk /etc/kiosk-menu
 
-# ── Wrappers de lancement (un par application, tous root via sudo) ─────────
-cat > /usr/local/bin/app-shadowclone << 'WRAPPER'
-#!/bin/bash
-exec sudo -E python3 /opt/apps/shadowclone/main.py "$@"
-WRAPPER
-
-cat > /usr/local/bin/app-broyeur << 'WRAPPER'
-#!/bin/bash
-exec sudo -E python3 /opt/apps/e-broyeur/main.py "$@"
-WRAPPER
-
-cat > /usr/local/bin/app-virtupack << 'WRAPPER'
-#!/bin/bash
-exec sudo -E python3 /opt/apps/virtupack/main.py "$@"
-WRAPPER
-
-cat > /usr/local/bin/app-antivirus << 'WRAPPER'
-#!/bin/bash
-exec sudo -E python3 /opt/apps/bastion-antiviral/main.py "$@"
-WRAPPER
-
-chmod 755 /usr/local/bin/app-shadowclone /usr/local/bin/app-broyeur \
-          /usr/local/bin/app-virtupack /usr/local/bin/app-antivirus
-
 # ── Wrapper du menu de sélection ─────────────────────────────────────────────
 cat > /usr/local/bin/kiosk-menu << 'WRAPPER'
 #!/bin/bash
-exec python3 /opt/kiosk-menu/main.py "$@"
+exec /usr/bin/mutualiseur "$@"
 WRAPPER
 chmod 755 /usr/local/bin/kiosk-menu
 
@@ -871,10 +831,7 @@ mkdir -p /etc/X11/xorg.conf.d
 cat > /etc/X11/xorg.conf.d/99-kiosk-lock.conf << 'XORGCONF'
 Section "ServerFlags"
     Option "DontZap"       "true"
-    # DontVTSwitch désactivé volontairement (comme dans forgeIso64.sh) : bloquer
-    # le changement de console (Ctrl+Alt+F2) empêche tout diagnostic en cas de
-    # plantage de la session.
-    Option "DontVTSwitch"  "false"
+    Option "DontVTSwitch"  "true"
     Option "BlankTime"     "0"
     Option "StandbyTime"   "0"
     Option "SuspendTime"   "0"
@@ -887,6 +844,8 @@ EndSection
 XORGCONF
 
 mkdir -p /etc/systemd/logind.conf.d
+mkdir -p /etc/systemd/sleep.conf.d
+printf '[Sleep]\nAllowSuspend=no\nAllowHibernation=no\nAllowSuspendThenHibernate=no\nAllowHybridSleep=no\n' > /etc/systemd/sleep.conf.d/no-sleep.conf
 cat > /etc/systemd/logind.conf.d/no-suspend.conf << 'EOF'
 [Login]
 HandleSuspendKey=ignore
@@ -917,7 +876,7 @@ xsetroot -solid black 2>/dev/null || true
 
 if grep -q "installer=1" /proc/cmdline 2>/dev/null; then
     # ── Mode installateur ────────────────────────────────────────────────────
-    exec xterm -title "Borne Multiservices - Installation" \
+    xterm -title "Borne Multiservices - Installation" \
           -fa "Monospace" -fs 12 \
           -bg "#0d0d1a" -fg "#e0e0e0" \
           -e "sudo /usr/local/bin/install-to-disk.sh"
@@ -934,6 +893,7 @@ LOG_FILE="$LOG_DIR/session.log"
 # Toute la session (WM + menu) sous un vrai bus D-Bus de session.
 exec dbus-run-session -- bash -c '
     openbox --replace >/tmp/openbox-kiosk.log 2>&1 &
+    xhost +si:localuser:scanner >/dev/null 2>&1 || true
     OB_PID=$!
     sleep 1
     xsetroot -solid black 2>/dev/null || true
@@ -944,7 +904,6 @@ exec dbus-run-session -- bash -c '
         /usr/local/bin/kiosk-menu >>"'"$LOG_FILE"'" 2>&1
         RC=$?
         END_TS=$(date +%s)
-        [[ $RC -eq 0 ]] && break
 
         if (( END_TS - START_TS < 5 )); then
             CRASH_COUNT=$((CRASH_COUNT + 1))
@@ -952,21 +911,14 @@ exec dbus-run-session -- bash -c '
             CRASH_COUNT=0
         fi
 
-        if (( CRASH_COUNT >= 3 )); then
-            xterm -title "Borne Multiservices - ERREUR AU DEMARRAGE" \
-                  -fa "Monospace" -fs 12 \
-                  -bg "#3a0d0d" -fg "#f0f0f0" \
-                  -e "echo Menu arrêté avec le code $RC (x$CRASH_COUNT); \
-                      echo; echo Dernières lignes du log :; echo; \
-                      tail -n 60 '"$LOG_FILE"'; echo; \
-                      read -r -p \"Entrée pour réessayer...\"" || true
+        # Pannes répétées : on espace les relances (détail dans le journal)
+        if (( CRASH_COUNT > 2 )); then
+            echo "Menu arrêté, code $RC (x$CRASH_COUNT)" >>"'"$LOG_FILE"'"
+            sleep 10
             CRASH_COUNT=0
         fi
         sleep 1
     done
-
-    kill "$OB_PID" 2>/dev/null || true
-    exec xfce4-session
 '
 SESSION
 chmod 755 /usr/local/bin/kiosk-menu-session.sh
@@ -996,6 +948,7 @@ LOG_FILE="$LOG_DIR/session.log"
 # Toute la session (WM + menu) sous un vrai bus D-Bus de session.
 exec dbus-run-session -- bash -c '
     xfwm4 --compositor=off >/tmp/xfwm4-kiosk.log 2>&1 &
+    xhost +si:localuser:scanner >/dev/null 2>&1 || true
     OB_PID=$!
     sleep 1
     xsetroot -solid black 2>/dev/null || true
@@ -1006,7 +959,6 @@ exec dbus-run-session -- bash -c '
         /usr/local/bin/kiosk-menu >>"'"$LOG_FILE"'" 2>&1
         RC=$?
         END_TS=$(date +%s)
-        [[ $RC -eq 0 ]] && break
 
         if (( END_TS - START_TS < 5 )); then
             CRASH_COUNT=$((CRASH_COUNT + 1))
@@ -1014,21 +966,13 @@ exec dbus-run-session -- bash -c '
             CRASH_COUNT=0
         fi
 
-        if (( CRASH_COUNT >= 3 )); then
-            xterm -title "Borne Multiservices - ERREUR AU DEMARRAGE" \
-                  -fa "Monospace" -fs 12 \
-                  -bg "#3a0d0d" -fg "#f0f0f0" \
-                  -e "echo Menu arrêté avec le code $RC (x$CRASH_COUNT); \
-                      echo; echo Dernières lignes du log :; echo; \
-                      tail -n 60 '"$LOG_FILE"'; echo; \
-                      read -r -p \"Entrée pour réessayer...\"" || true
+        if (( CRASH_COUNT > 2 )); then
+            echo "Menu arrêté, code $RC (x$CRASH_COUNT)" >>"'"$LOG_FILE"'"
+            sleep 10
             CRASH_COUNT=0
         fi
         sleep 1
     done
-
-    kill "$OB_PID" 2>/dev/null || true
-    exec xfce4-session
 '
 SESSION
 chmod 755 /usr/local/bin/kiosk-menu-session-installed.sh
@@ -1207,10 +1151,22 @@ DMRC_EOF
 cat > "$TARGET_MNT/etc/default/grub" << 'GRUBCFG'
 GRUB_DEFAULT=0
 GRUB_TIMEOUT=3
+GRUB_DISABLE_RECOVERY=true
 GRUB_DISTRIBUTOR="Borne Multiservices"
 GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
 GRUB_CMDLINE_LINUX=""
 GRUBCFG
+
+cat > "$TARGET_MNT/etc/grub.d/01_password" << GPW
+#!/bin/sh
+cat << 'PWEOF'
+set superusers="maintenance"
+password_pbkdf2 maintenance $(cat "$TARGET_MNT/etc/kiosk-grub.pwhash")
+PWEOF
+GPW
+chmod 755 "$TARGET_MNT/etc/grub.d/01_password"
+# Démarrage normal sans mot de passe
+sed -i 's/^CLASS="/CLASS="--unrestricted /' "$TARGET_MNT/etc/grub.d/10_linux"
 
 whiptail --title "$TITLE" --infobox "Installation du chargeur d'amorçage GRUB..." 5 58
 mount --bind /dev  "$TARGET_MNT/dev"
@@ -1343,17 +1299,7 @@ cat > config/hooks/normal/0400-permissions.hook.chroot << 'HOOK'
 set -euo pipefail
 echo ">>> [Hook Permissions] Finalisation..."
 
-# Applications Python
-for app in shadowclone e-broyeur virtupack bastion-antiviral; do
-    [[ -d "/opt/apps/$app" ]] || continue
-    find "/opt/apps/$app" -name "*.py" -exec chmod 644 {} \;
-    chmod 755 "/opt/apps/$app"
-done
-chmod 644 /opt/kiosk-menu/main.py 2>/dev/null || true
-chmod 755 /opt/kiosk-menu
-
 # Fichiers d'état/administration du menu (doivent rester lisibles/inscriptibles par kiosk)
-[[ -f /etc/kiosk-menu/admin.pass ]] && chown kiosk:kiosk /etc/kiosk-menu/admin.pass && chmod 600 /etc/kiosk-menu/admin.pass
 [[ -f /etc/kiosk-menu/apps_state.json ]] && chown kiosk:kiosk /etc/kiosk-menu/apps_state.json && chmod 644 /etc/kiosk-menu/apps_state.json
 chown kiosk:kiosk /etc/kiosk-menu 2>/dev/null || true
 mkdir -p /var/log/kiosk-menu && chown kiosk:kiosk /var/log/kiosk-menu
@@ -1372,44 +1318,6 @@ find /var/lib/clamav \( -name "*.ndb" -o -name "*.hdb" -o -name "*.hsb" \
     -o -name "*.db" -o -name "*.ftm" -o -name "*.ldb" \
     -o -name "*.cdb" -o -name "*.fp" \) 2>/dev/null \
     | xargs chmod 644 2>/dev/null || true
-
-if command -v clamscan &>/dev/null; then
-    _CVAL_TMP="$(mktemp /tmp/clamval_XXXXXX)"
-    if ! clamscan --no-summary --database=/var/lib/clamav "$_CVAL_TMP" &>/dev/null; then
-        echo ">>> [Hook Perms] ⚠ Base invalide — isolation en cours…"
-        CULPRITS_P=0
-        while ! clamscan --no-summary --database=/var/lib/clamav "$_CVAL_TMP" &>/dev/null; do
-            QDIR="$(mktemp -d /tmp/clamav_perms_quar_XXXXXX)"
-            FOUND_P=false
-            for f in /var/lib/clamav/*.ndb /var/lib/clamav/*.hdb /var/lib/clamav/*.hsb \
-                     /var/lib/clamav/*.db  /var/lib/clamav/*.ftm /var/lib/clamav/*.ldb \
-                     /var/lib/clamav/*.cdb /var/lib/clamav/*.fp; do
-                [ -f "$f" ] || continue
-                BNAME=$(basename "$f")
-                mv "$f" "$QDIR/"
-                if clamscan --no-summary --database=/var/lib/clamav "$_CVAL_TMP" &>/dev/null; then
-                    echo "    Suppression : $BNAME (coupable)"
-                    rm -f "$QDIR/$BNAME"
-                    CULPRITS_P=$((CULPRITS_P + 1))
-                    FOUND_P=true
-                    break
-                else
-                    mv "$QDIR/$BNAME" /var/lib/clamav/
-                fi
-            done
-            rm -rf "$QDIR"
-            if ! $FOUND_P; then
-                echo ">>> [Hook Perms] ⚠ Conflit non isolable — purge des fichiers tiers."
-                find /var/lib/clamav \( -name "*.ndb" -o -name "*.hdb" -o -name "*.hsb" \
-                    -o -name "*.db" -o -name "*.ftm" -o -name "*.ldb" \
-                    -o -name "*.cdb" -o -name "*.fp" \) -delete 2>/dev/null || true
-                break
-            fi
-        done
-        [ "$CULPRITS_P" -gt 0 ] && echo ">>> [Hook Perms] ✅ Base assainie ($CULPRITS_P fichier(s) retiré(s))."
-    fi
-    rm -f "$_CVAL_TMP"
-fi
 
 # YARA
 chmod -R 755 /var/lib/yara-rules
@@ -1520,50 +1428,50 @@ ok "Règle udev USB (détection SSD/flash des supports amovibles) → includes.c
 # =============================================================================
 # Copie du code des 4 applications + du menu de sélection
 # =============================================================================
-step "Copie du code des 4 applications dans le chroot..."
-for app in shadowclone e-broyeur virtupack bastion-antiviral; do
-    src="$REPOS_DIR/$app/${REPO_CODE_SUBDIR[$app]}"
-    dest="config/includes.chroot/opt/apps/$app"
-    mkdir -p "$dest"
-    cp -r "$src"/*.py "$dest/" 2>/dev/null || true
-    ok "  $app : copié depuis ${REPO_CODE_SUBDIR[$app]}/ ($(find "$dest" -name '*.py' | wc -l) fichier(s))"
+step "Pilotes de systèmes de fichiers inutiles (supports non fiables)..."
+# Liste réduite par rapport à l'ISO de l'antivirus : VirtuPack a besoin de
+# btrfs, xfs, etc. pour les disques qu'il convertit
+mkdir -p config/includes.chroot/etc/modprobe.d
+for fs in adfs affs befs bfs cramfs efs freevxfs hpfs jffs2 minix nilfs2 ocfs2 \
+          omfs qnx4 qnx6 sysv ufs vxfs; do
+    printf 'install %s /bin/false\nblacklist %s\n' "$fs" "$fs"
+done > config/includes.chroot/etc/modprobe.d/kiosk-fs-hardening.conf
+
+# Empreinte reprise par l'installateur pour le système sur disque
+mkdir -p config/includes.chroot/etc
+echo "$GRUB_PWHASH" > config/includes.chroot/etc/kiosk-grub.pwhash
+
+step "Désactivation des consoles texte..."
+mkdir -p config/includes.chroot/etc/systemd/system
+for unit in getty@.service autovt@.service serial-getty@.service \
+            console-getty.service container-getty@.service debug-shell.service; do
+    ln -sfn /dev/null "config/includes.chroot/etc/systemd/system/$unit"
 done
 
-# ── Bastion-Antiviral : contenu des dossiers pdf/ et img/ (racine du dépôt) ──
-# pdf_viewer.py résout son dossier PDF en "../pdf" relatif à son propre
-# fichier (/opt/apps/bastion-antiviral/../pdf = /opt/apps/pdf) : il faut donc
-# copier ici le contenu réel de pdf/ (et img/, sibling du même niveau),
-# sans quoi seul le dossier vide créé par le hook 0300 se retrouve sur l'ISO.
-PDF_SRC="$REPOS_DIR/bastion-antiviral/pdf"
-PDF_DEST="config/includes.chroot/opt/apps/pdf"
-mkdir -p "$PDF_DEST"
-if [[ -d "$PDF_SRC" ]]; then
-    PDF_COUNT=$(find "$PDF_SRC" -maxdepth 1 -name "*.pdf" | wc -l)
-    if [[ "$PDF_COUNT" -gt 0 ]]; then
-        cp "$PDF_SRC"/*.pdf "$PDF_DEST/"
-        ok "  bastion-antiviral : $PDF_COUNT PDF(s) copié(s) depuis pdf/ → /opt/apps/pdf"
-    else
-        warn "  bastion-antiviral : dossier pdf/ trouvé mais vide — /opt/apps/pdf sera vide au démarrage"
-    fi
-else
-    warn "  bastion-antiviral : dossier pdf/ introuvable dans le dépôt ($PDF_SRC) — /opt/apps/pdf sera vide"
-fi
-
-IMG_SRC="$REPOS_DIR/bastion-antiviral/img"
-IMG_DEST="config/includes.chroot/opt/apps/img"
-mkdir -p "$IMG_DEST"
-if [[ -d "$IMG_SRC" ]]; then
-    IMG_COUNT=$(find "$IMG_SRC" -maxdepth 1 -type f | wc -l)
-    if [[ "$IMG_COUNT" -gt 0 ]]; then
-        cp "$IMG_SRC"/* "$IMG_DEST/"
-        ok "  bastion-antiviral : $IMG_COUNT fichier(s) copié(s) depuis img/ → /opt/apps/img"
-    fi
-fi
-
-step "Copie du menu de sélection..."
-mkdir -p config/includes.chroot/opt/kiosk-menu
-cp "$SCRIPT_DIR/menu_selector/"* config/includes.chroot/opt/kiosk-menu/
-ok "Menu copié"
+step "Construction des paquets .deb (4 applications + mutualiseur)..."
+umask 022
+# Restes d'un build précédent
+rm -rf config/includes.chroot/opt/apps config/includes.chroot/opt/kiosk-menu
+mkdir -p config/packages.chroot
+rm -f config/packages.chroot/*.deb
+for app in shadowclone e-broyeur virtupack bastion-antiviral; do
+    tmp=$(mktemp -d)
+    cp -r "$REPOS_DIR/$app/." "$tmp/"
+    # Même gestion du mot de passe dans les 4 applications (copie temporaire :
+    # les dépôts ne sont pas modifiés)
+    found=0
+    while IFS= read -r -d '' cred; do
+        cp "$ROOT_DIR/menu_selector/secure_credentials.py" "$cred"
+        found=1
+    done < <(find "$tmp" -name secure_credentials.py -print0)
+    [[ $found -eq 1 ]] || err "$app : secure_credentials.py absent, mot de passe commun impossible"
+    bash "$tmp/build-deb.sh" || err "$app : échec de build-deb.sh"
+    mv "$tmp"/*.deb config/packages.chroot/
+    rm -rf "$tmp"
+    ok "  $app : paquet construit"
+done
+bash "$ROOT_DIR/build-deb.sh" "$PWD/config/packages.chroot" || err "Paquet du mutualiseur"
+ok "Paquets placés dans config/packages.chroot/"
 
 # =============================================================================
 # Menus de boot (syslinux BIOS + GRUB UEFI) – 3 entrées
@@ -1575,6 +1483,8 @@ UI vesamenu.c32
 DEFAULT live
 TIMEOUT 150
 PROMPT 0
+NOESCAPE 1
+ALLOWOPTIONS 0
 
 MENU TITLE Borne Multiservices - Menu de demarrage
 
@@ -1600,21 +1510,23 @@ mkdir -p config/includes.binary/boot/grub
 cat > config/includes.binary/boot/grub/grub.cfg << GRUBMENU
 set default=0
 set timeout=15
+set superusers="maintenance"
+password_pbkdf2 maintenance ${GRUB_PWHASH}
 if [ x\$feature_all_video_module = xy ]; then
   insmod all_video
 fi
 
-menuentry "Demarrer (menu de selection)" {
+menuentry "Demarrer (menu de selection)" --unrestricted {
   linux /live/vmlinuz ${BOOT_PARAMS}
   initrd /live/initrd.img
 }
 
-menuentry "Installer sur le disque (kiosque persistant)" {
+menuentry "Installer sur le disque (kiosque persistant)" --unrestricted {
   linux /live/vmlinuz ${BOOT_PARAMS} installer=1
   initrd /live/initrd.img
 }
 
-menuentry "Demarrer - Sans echec (nomodeset)" {
+menuentry "Demarrer - Sans echec (nomodeset)" --unrestricted {
   linux /live/vmlinuz ${BOOT_PARAMS} nomodeset
   initrd /live/initrd.img
 }
@@ -1641,6 +1553,8 @@ UI vesamenu.c32
 DEFAULT live
 TIMEOUT 150
 PROMPT 0
+NOESCAPE 1
+ALLOWOPTIONS 0
 
 MENU TITLE Borne Multiservices - Menu de demarrage
 
@@ -1674,22 +1588,24 @@ write_grub() {
     cat > "\$CFG" << GRUBMENU
 set default=0
 set timeout=15
+set superusers="maintenance"
+password_pbkdf2 maintenance ${GRUB_PWHASH}
 
 if [ x\\\$feature_all_video_module = xy ]; then
   insmod all_video
 fi
 
-menuentry "Demarrer (menu de selection)" {
+menuentry "Demarrer (menu de selection)" --unrestricted {
   linux /live/vmlinuz \${BOOT_PARAMS}
   initrd /live/initrd.img
 }
 
-menuentry "Installer sur le disque (kiosque persistant)" {
+menuentry "Installer sur le disque (kiosque persistant)" --unrestricted {
   linux /live/vmlinuz \${BOOT_PARAMS} installer=1
   initrd /live/initrd.img
 }
 
-menuentry "Demarrer - Sans echec (nomodeset)" {
+menuentry "Demarrer - Sans echec (nomodeset)" --unrestricted {
   linux /live/vmlinuz \${BOOT_PARAMS} nomodeset
   initrd /live/initrd.img
 }
@@ -1721,6 +1637,16 @@ done
 ISO_SIZE=$(du -h "$ISO_FOUND" | cut -f1)
 ok "ISO : $ISO_FOUND ($ISO_SIZE)"
 
+# ── Contrôle : le contenu correspond-il à la variante demandée ? ──────────────
+DPKG_STATUS="chroot/var/lib/dpkg/status"
+if [[ "$WITH_AVAST" == 0 ]]; then
+    [[ -f "$DPKG_STATUS" ]] || { echo "Contrôle Avast impossible : $DPKG_STATUS introuvable" >&2; exit 1; }
+    ! grep -qE '^Package: avast' "$DPKG_STATUS" \
+        || { echo "Avast présent dans la variante SANS Avast : ISO non livrée" >&2; exit 1; }
+elif ! grep -qsE '^Package: avast' "$DPKG_STATUS"; then
+    echo "ATTENTION : Avast n'a pas été installé (voir /tmp/lb-build.log)" >&2
+fi
+
 step "Finalisation..."
 mv "$ISO_FOUND" "$ISO_NAME"
 ok "ISO finale : $ISO_NAME"
@@ -1738,8 +1664,8 @@ echo "║                code/ (Bastion-Antiviral)"
 echo "║  Taille      : $ISO_SIZE"
 echo "║  Clavier     : AZERTY (fr)"
 echo "║  Autologin   : kiosk  (sudo sans mot de passe)"
-echo "║  Mot de passe Administration (menu) : 0000  (À CHANGER !)"
-echo "║    -> fichier : /etc/kiosk-menu/admin.pass"
+echo "║  Mot de passe administrateur : commun aux 5 logiciels,"
+echo "║    à définir au premier démarrage du menu"
 echo "╠══════════════════════════════════════════════════════════════╣"
 echo "║  MENU DE DÉMARRAGE (BIOS syslinux + UEFI GRUB) :             ║"
 echo "║    1. Demarrer (menu de selection)                          ║"
