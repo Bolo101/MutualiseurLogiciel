@@ -83,8 +83,8 @@ SIGBASE_URL="https://github.com/Neo23x0/signature-base/archive/refs/heads/master
 
 # ── Sous-dossier de code retenu par application ──────────────────────────────
 # Les quatre applications sont installées par leurs paquets .deb, construits
-# avec le build-deb.sh de la branche « package » de chaque dépôt.
-REPO_BRANCH="package"
+# avec le build-deb.sh de la branche « master » de chaque dépôt.
+REPO_BRANCH="master"
 
 # Avast (propriétaire) est inclus par défaut. WITH_AVAST=0 construit une image
 # distribuable ; une image avec Avast ne doit pas être redistribuée sans accord.
