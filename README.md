@@ -92,6 +92,14 @@ Les images sans Avast portent le suffixe `-sans-avast`. Les images sont placées
 sudo dd if=ISOs/out/borne-multiservices-v1.1.iso of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
+## Télécharger l'ISO
+
+[Archive iso download](https://archive.org/download/Bolo101softwares/borne-multiservices-v1.1-sans-avast.iso)
+
+```text
+Hash : 2c1d761eef40bfe81516313edfca3477f47152e6d6886ef470d149449f336684
+```
+
 ### Menu de démarrage
 
 | Entrée | Effet |
