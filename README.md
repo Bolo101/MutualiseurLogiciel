@@ -63,7 +63,7 @@ Sur une machine Debian, avec une connexion Internet :
 sudo apt install live-build xorriso syslinux isolinux syslinux-utils wget curl python3 unzip rsync git
 ```
 ```bash
-git clone -b package https://github.com/Bolo101/MutualiseurLogiciel.git
+git clone https://github.com/Bolo101/MutualiseurLogiciel.git
 cd MutualiseurLogiciel
 ```
 
@@ -94,11 +94,29 @@ sudo dd if=ISOs/out/borne-multiservices-v1.1.iso of=/dev/sdX bs=4M status=progre
 
 ## Télécharger l'ISO
 
-[Archive iso download](https://archive.org/download/Bolo101softwares/borne-multiservices-v1.1-sans-avast.iso)
+[**Télécharger borne-multiservices-v1.1-sans-avast.iso**](https://archive.org/download/Bolo101softwares/borne-multiservices-v1.1-sans-avast.iso) (archive.org, version sans Avast)
+
+Empreintes SHA-256 :
 
 ```text
-Hash : 2c1d761eef40bfe81516313edfca3477f47152e6d6886ef470d149449f336684
+borne-multiservices-v1.1-sans-avast.iso : 2c1d761eef40bfe81516313edfca3477f47152e6d6886ef470d149449f336684
 ```
+
+**Vérification.** Avant de copier une image sur une clé, vérifiez qu’elle n’a été ni altérée ni tronquée pendant le téléchargement. Lancez la commande dans le dossier où se trouve le fichier.
+
+Sous Linux, la réponse attendue est `OK` :
+
+```bash
+echo "2c1d761eef40bfe81516313edfca3477f47152e6d6886ef470d149449f336684  borne-multiservices-v1.1-sans-avast.iso" | sha256sum -c
+```
+
+Sous Windows (PowerShell), la réponse attendue est `True` :
+
+```powershell
+(Get-FileHash borne-multiservices-v1.1-sans-avast.iso -Algorithm SHA256).Hash -eq "2c1d761eef40bfe81516313edfca3477f47152e6d6886ef470d149449f336684"
+```
+
+Si la vérification échoue, n’utilisez pas l’image et téléchargez-la de nouveau.
 
 ### Menu de démarrage
 
