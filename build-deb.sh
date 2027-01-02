@@ -30,4 +30,8 @@ CTRL
 chmod -R u=rwX,go=rX "$B"
 chmod 755 "$B/usr/bin/mutualiseur"
 
+# Licence GPL jointe au paquet
+install -d -m 755 "$B/usr/share" "$B/usr/share/doc" "$B/usr/share/doc/mutualiseur-logiciel"
+install -m 644 LICENSE "$B/usr/share/doc/mutualiseur-logiciel/copyright"
+
 dpkg-deb --build --root-owner-group "$B" "$OUT/${APP}_${VERSION}_all.deb"
